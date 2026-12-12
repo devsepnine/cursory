@@ -27,6 +27,10 @@ impl HotkeyService {
         Some(svc)
     }
 
+    pub fn uses_windows_key(&self) -> bool {
+        self.current.is_some_and(|key| uses_windows_key(key.mods))
+    }
+
     pub fn serialize(&self) -> Option<String> {
         self.current.map(|h| h.into_string())
     }
@@ -88,6 +92,10 @@ pub fn describe_captured((mods, code): Captured) -> String {
     describe(mods, code)
 }
 
+pub fn uses_windows_key(mods: Modifiers) -> bool {
+    mods.intersects(Modifiers::META | Modifiers::SUPER)
+}
+
 pub(crate) fn modifier_labels(mods: Modifiers) -> Vec<&'static str> {
     let mut parts = Vec::new();
     if mods.contains(Modifiers::CONTROL) {
@@ -99,7 +107,7 @@ pub(crate) fn modifier_labels(mods: Modifiers) -> Vec<&'static str> {
     if mods.contains(Modifiers::SHIFT) {
         parts.push("Shift");
     }
-    if mods.contains(Modifiers::META) {
+    if uses_windows_key(mods) {
         parts.push("Win");
     }
     parts
@@ -127,4 +135,17 @@ fn code_label(code: Code) -> String {
         return format!("Num{rest}");
     }
     raw
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_recorded_and_registered_windows_shortcuts() {
+        let recorded = Modifiers::META | Modifiers::SHIFT;
+        assert!(uses_windows_key(recorded));
+        assert!(uses_windows_key(HotKey::new(Some(recorded), Code::KeyA).mods));
+        assert!(!uses_windows_key(Modifiers::CONTROL | Modifiers::ALT));
+    }
 }

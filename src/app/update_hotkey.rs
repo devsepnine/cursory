@@ -21,6 +21,11 @@ impl App {
         let Some(captured) = self.recorder.pending() else {
             return Task::none();
         };
+        if self.block_windows_key && hotkey::uses_windows_key(captured.0) {
+            self.recorder.clear();
+            self.set_status("Turn off Windows key blocking or choose a hotkey without Win");
+            return Task::none();
+        }
         let Some(svc) = self.hotkey.as_mut() else {
             return Task::none();
         };

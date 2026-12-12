@@ -16,6 +16,12 @@ impl App {
             .size(15)
             .text_size(13);
 
+        let block_windows_key = checkbox(self.block_windows_key)
+            .label("Block Windows keys while active")
+            .on_toggle(Message::BlockWindowsKeyToggled)
+            .size(15)
+            .text_size(13);
+
         let startup = checkbox(self.launch_on_startup)
             .label("Launch on Windows startup")
             .on_toggle(Message::LaunchOnStartupToggled)
@@ -31,6 +37,7 @@ impl App {
         column![
             self.padding_row(),
             mini,
+            block_windows_key,
             startup,
             start_in_tray,
             self.close_behavior_section(),

@@ -2,7 +2,13 @@
 
 use super::*;
 
+pub(super) const WINDOWS_KEY_CONFLICT: &str = "Choose a toggle hotkey without Win first";
+
 impl App {
+    pub(super) fn windows_hotkey_conflict(&self) -> bool {
+        self.hotkey.as_ref().is_some_and(HotkeyService::uses_windows_key)
+    }
+
     pub(super) fn toggle(&mut self) -> Task<Message> {
         if self.is_active {
             self.deactivate()
@@ -35,7 +41,11 @@ impl App {
                 return Task::none();
             }
         };
-        if let Err(e) = self.controller.activate(mode, padding) {
+        if self.block_windows_key && self.windows_hotkey_conflict() {
+            self.set_status(logic::WINDOWS_KEY_CONFLICT);
+            return Task::none();
+        }
+        if let Err(e) = self.controller.activate(mode, padding, self.block_windows_key) {
             self.set_status(format!("activate error: {e}"));
             return Task::none();
         }
@@ -72,6 +82,7 @@ impl App {
             custom_height: self.custom.value_or(Field::Height, 600),
             padding: self.padding.trim().parse().unwrap_or(0),
             minimize_on_activate: self.minimize_on_activate,
+            block_windows_key: self.block_windows_key,
             start_in_tray: self.start_in_tray,
             close_behavior: self.close_behavior,
             hotkey: self.hotkey.as_ref().and_then(|h| h.serialize()),
@@ -98,6 +109,8 @@ impl App {
         );
         self.padding = d.padding.to_string();
         self.minimize_on_activate = d.minimize_on_activate;
+        self.block_windows_key = d.block_windows_key;
+        self.controller.clear_windows_key_lock();
         self.start_in_tray = d.start_in_tray;
         self.close_behavior = d.close_behavior;
         if let Some(svc) = self.hotkey.as_mut() {
@@ -240,6 +253,7 @@ impl App {
     /// running once its windows close, so termination must go through
     /// `iced::exit()` rather than closing the main window.
     pub(super) fn exit_app(&mut self) -> Task<Message> {
+        self.controller.deactivate();
         iced::exit()
     }
 

@@ -18,6 +18,7 @@ impl App {
             Message::HwndCaptured(hwnd) => self.on_hwnd_captured(hwnd),
             Message::MinimizeOnActivateToggled(v) => self.on_minimize_on_activate_toggled(v),
             Message::LaunchOnStartupToggled(v) => self.on_launch_on_startup_toggled(v),
+            Message::BlockWindowsKeyToggled(v) => self.on_block_windows_key_toggled(v),
             Message::StartInTrayToggled(v) => self.on_start_in_tray_toggled(v),
             Message::CloseBehaviorSelected(behavior) => self.on_close_behavior_selected(behavior),
             Message::StartHotkeyRecord => self.on_start_hotkey_record(),
@@ -196,6 +197,18 @@ impl App {
             Err(e) => {
                 self.set_status(format!("startup setting failed: {e}"));
             }
+        }
+        Task::none()
+    }
+
+    fn on_block_windows_key_toggled(&mut self, enabled: bool) -> Task<Message> {
+        if enabled && self.windows_hotkey_conflict() {
+            self.set_status(logic::WINDOWS_KEY_CONFLICT);
+        } else if let Err(error) = self.controller.set_windows_key_lock(enabled) {
+            self.set_status(error.to_string());
+        } else {
+            self.block_windows_key = enabled;
+            self.persist();
         }
         Task::none()
     }

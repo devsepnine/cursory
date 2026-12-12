@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::windows_key::WindowsKeyLock;
 use thiserror::Error;
 use windows::Win32::Foundation::{GetLastError, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
@@ -76,6 +77,8 @@ pub enum ConfineError {
     Win32(u32),
     #[error("window handle not available")]
     NoHandle,
+    #[error("cannot block Windows keys: {0}")]
+    WindowsKey(windows::core::Error),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,7 +87,6 @@ pub enum CageMode {
     Fixed(ScreenRect),
 }
 
-#[derive(Clone)]
 struct ClipState {
     active: bool,
     mode: Option<CageMode>,
@@ -96,6 +98,7 @@ pub struct ClipController {
     state: Arc<Mutex<ClipState>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
+    key_lock: Option<WindowsKeyLock>,
 }
 
 impl ClipController {
@@ -119,56 +122,82 @@ impl ClipController {
             state,
             stop,
             handle: Some(handle),
+            key_lock: None,
         }
     }
 
-    pub fn activate(&self, mode: CageMode, padding: i32) -> Result<(), ConfineError> {
+    pub fn activate(
+        &mut self,
+        mode: CageMode,
+        padding: i32,
+        block_windows_key: bool,
+    ) -> Result<(), ConfineError> {
         let rect = resolve_rect(mode, padding)?;
-        {
-            let mut s = self.state.lock().unwrap();
-            s.active = true;
-            s.mode = Some(mode);
-            s.padding = padding;
-            s.auto_release_reason = None;
+        let mut state = self.state.lock().unwrap();
+        apply(rect)?;
+        if block_windows_key {
+            match WindowsKeyLock::install() {
+                Ok(lock) => self.key_lock = Some(lock),
+                Err(error) => {
+                    release()?;
+                    return Err(ConfineError::WindowsKey(error));
+                }
+            }
         }
-        apply(rect)
+        state.active = true;
+        state.mode = Some(mode);
+        state.padding = padding;
+        state.auto_release_reason = None;
+        Ok(())
     }
 
-    pub fn deactivate(&self) {
-        {
-            let mut s = self.state.lock().unwrap();
-            s.active = false;
-            s.auto_release_reason = None;
+    pub fn set_windows_key_lock(&mut self, enabled: bool) -> Result<(), ConfineError> {
+        let state = self.state.lock().unwrap();
+        if !enabled || !state.active {
+            self.key_lock = None;
+        } else if self.key_lock.is_none() {
+            self.key_lock = Some(WindowsKeyLock::install().map_err(ConfineError::WindowsKey)?);
         }
+        Ok(())
+    }
+
+    pub fn clear_windows_key_lock(&mut self) {
+        self.key_lock = None;
+    }
+
+    pub fn deactivate(&mut self) {
+        self.clear_windows_key_lock();
+        let mut state = self.state.lock().unwrap();
+        state.active = false;
+        state.auto_release_reason = None;
         let _ = release();
     }
 
-    pub fn take_auto_release(&self) -> Option<String> {
-        self.state.lock().unwrap().auto_release_reason.take()
+    pub fn take_auto_release(&mut self) -> Option<String> {
+        let reason = self.state.lock().unwrap().auto_release_reason.take();
+        if reason.is_some() {
+            self.key_lock = None;
+        }
+        reason
     }
 
     pub fn set_mode(&self, mode: CageMode) -> Result<(), ConfineError> {
-        let snapshot = self.state.lock().unwrap().clone();
-        if snapshot.active {
-            let rect = resolve_rect(mode, snapshot.padding)?;
-            self.state.lock().unwrap().mode = Some(mode);
-            apply(rect)
-        } else {
-            self.state.lock().unwrap().mode = Some(mode);
-            Ok(())
+        let mut state = self.state.lock().unwrap();
+        if state.active {
+            apply(resolve_rect(mode, state.padding)?)?;
         }
+        state.mode = Some(mode);
+        Ok(())
     }
 
     pub fn set_padding(&self, padding: i32) -> Result<(), ConfineError> {
-        let snapshot = self.state.lock().unwrap().clone();
-        if snapshot.active {
-            if let Some(mode) = snapshot.mode {
-                let rect = resolve_rect(mode, padding)?;
-                self.state.lock().unwrap().padding = padding;
-                return apply(rect);
+        let mut state = self.state.lock().unwrap();
+        if state.active {
+            if let Some(mode) = state.mode {
+                apply(resolve_rect(mode, padding)?)?;
             }
         }
-        self.state.lock().unwrap().padding = padding;
+        state.padding = padding;
         Ok(())
     }
 }
@@ -181,6 +210,7 @@ impl Default for ClipController {
 
 impl Drop for ClipController {
     fn drop(&mut self) {
+        self.key_lock = None;
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
@@ -193,28 +223,26 @@ impl Drop for ClipController {
 
 fn run_loop(state: Arc<Mutex<ClipState>>, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
-        let snapshot = state.lock().unwrap().clone();
-        if snapshot.active {
-            if let Some(mode) = snapshot.mode {
-                match resolve_rect(mode, snapshot.padding) {
-                    Ok(rect) => {
-                        let _ = apply(rect);
-                    }
-                    Err(ConfineError::NoHandle) => {
-                        let mut s = state.lock().unwrap();
-                        s.active = false;
-                        s.auto_release_reason = Some("target window closed".into());
-                        drop(s);
-                        let _ = release();
-                    }
-                    Err(_) => {
-                        // transient (e.g. minimized target) — keep last clip, retry
-                    }
-                }
-            }
-        }
+        refresh_clip(&mut state.lock().unwrap());
         thread::sleep(Duration::from_millis(1));
     }
+    let _ = release();
+}
+
+fn refresh_clip(state: &mut ClipState) {
+    if !state.active {
+        return;
+    }
+    let Some(mode) = state.mode else { return };
+    let reason = match resolve_rect(mode, state.padding).and_then(apply) {
+        // A minimized target can become valid again without a selection change.
+        Ok(()) | Err(ConfineError::InvalidRect(_)) => return,
+        Err(ConfineError::NoHandle) => "target window closed".into(),
+        Err(error) => error.to_string(),
+    };
+    WindowsKeyLock::suspend();
+    state.active = false;
+    state.auto_release_reason = Some(reason);
     let _ = release();
 }
 
@@ -298,5 +326,62 @@ fn release() -> Result<(), ConfineError> {
             let code = GetLastError().0;
             ConfineError::Win32(code)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::GetClipCursor;
+
+    #[test]
+    #[ignore = "requires an isolated Windows desktop"]
+    fn windows_key_lock_follows_cursor_lifetime() {
+        let mut bounds = RECT::default();
+        unsafe { GetClipCursor(&mut bounds) }.unwrap();
+        let mode = CageMode::Fixed(ScreenRect::new(
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom,
+        ));
+        let mut controller = ClipController::new();
+        controller.set_windows_key_lock(true).unwrap();
+        assert!(controller.key_lock.is_none());
+        assert!(
+            controller
+                .activate(CageMode::Window { hwnd: 0 }, 0, true)
+                .is_err()
+        );
+        assert!(!controller.state.lock().unwrap().active);
+        assert!(controller.key_lock.is_none());
+
+        controller.activate(mode, 0, false).unwrap();
+        assert!(controller.key_lock.is_none());
+        controller.set_windows_key_lock(true).unwrap();
+        assert!(controller.key_lock.is_some());
+        controller.clear_windows_key_lock();
+        assert!(controller.key_lock.is_none());
+        controller.set_windows_key_lock(true).unwrap();
+        controller.set_windows_key_lock(false).unwrap();
+        assert!(controller.key_lock.is_none());
+        controller.deactivate();
+
+        controller.activate(mode, 0, true).unwrap();
+        assert!(controller.key_lock.is_some());
+        controller.deactivate();
+        assert!(controller.key_lock.is_none());
+
+        controller.activate(mode, 0, true).unwrap();
+        {
+            let mut state = controller.state.lock().unwrap();
+            state.mode = Some(CageMode::Window { hwnd: 0 });
+            refresh_clip(&mut state);
+        }
+        assert_eq!(
+            controller.take_auto_release().as_deref(),
+            Some("target window closed")
+        );
+        assert!(controller.key_lock.is_none());
     }
 }

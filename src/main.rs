@@ -12,6 +12,7 @@ mod settings;
 mod single_instance;
 mod target;
 mod tray;
+mod windows_key;
 
 use crate::app::App;
 

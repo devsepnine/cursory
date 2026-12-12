@@ -46,6 +46,8 @@ Download the latest build from the
 - **Close button** — set it to send to tray or exit the app.
 - **Launch on startup** / **Minimize on activate** — toggle in Settings.
 
+Turn on **Block Windows keys while active** to block both Windows keys during confinement. This option is off by default and takes effect immediately. If your toggle shortcut includes the Windows key, change the shortcut first.
+
 Settings persist to `%APPDATA%\cursory\settings.conf`.
 
 ## Build from source
