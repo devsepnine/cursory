@@ -1,0 +1,67 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for a new package version
+        id: version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read Cargo.toml" }
+          $version = $metadata.packages[0].version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid MSI version: $version" }
+          if (git tag --list "v$version") {
+            Write-Host "v$version is already tagged"
+          } else {
+            "new=$version" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Test on the Windows runner
+        if: steps.version.outputs.new != ''
+        run: cargo test --locked --release -- --include-ignored
+
+      - name: Build installer and portable executable
+        if: steps.version.outputs.new != ''
+        shell: pwsh
+        run: |
+          cargo install cargo-wix --locked --version 0.3.9
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install cargo-wix" }
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw "Cannot build Cursory" }
+          ./scripts/release.ps1 -SkipBuild
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.new != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.new }}
+        run: |
+          $tag = "v$env:VERSION"
+          $assets = @("dist/cursory-$env:VERSION.msi", "dist/cursory-$env:VERSION.exe")
+          foreach ($file in $assets) {
+            if ((Get-Item $file -ErrorAction Stop).Length -eq 0) { throw "Empty asset: $file" }
+          }
+          gh release create $tag @assets --target $env:GITHUB_SHA --title "Cursory $tag" --generate-notes
