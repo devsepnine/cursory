@@ -1,15 +1,7 @@
-use iced::window;
-
-const ICON_SIZE: u32 = 64;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconState {
     Idle,
     Active,
-}
-
-pub fn window_icon(state: IconState) -> Option<window::Icon> {
-    window::icon::from_rgba(icon_rgba(ICON_SIZE, state), ICON_SIZE, ICON_SIZE).ok()
 }
 
 pub fn icon_rgba(size: u32, state: IconState) -> Vec<u8> {

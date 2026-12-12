@@ -286,7 +286,7 @@ impl App {
     }
 
     pub(super) fn window_icon_task(&self, state: IconState) -> Task<Message> {
-        match (self.window_id, icon::window_icon(state)) {
+        match (self.window_id, window_icon(state)) {
             (Some(id), Some(icon)) => window::set_icon::<Message>(id, icon),
             _ => Task::none(),
         }

@@ -5,7 +5,7 @@ use iced::{Element, Length};
 
 use super::style::*;
 use super::{App, Field, Message, WindowChoice};
-use crate::monitor_preview::MonitorPreview;
+use super::monitor_preview::MonitorPreview;
 
 impl App {
     pub(super) fn window_panel(&self) -> Element<'_, Message> {

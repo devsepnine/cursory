@@ -156,7 +156,7 @@ impl App {
         let hwnd_task =
             window::raw_id::<Message>(id).map(|raw| Message::HwndCaptured(Some(raw as isize)));
         let mut tasks = vec![hwnd_task];
-        if let Some(icon) = icon::window_icon(IconState::Idle) {
+        if let Some(icon) = window_icon(IconState::Idle) {
             tasks.push(window::set_icon::<Message>(id, icon));
         }
         // Honor the "start in tray" option only on the initial launch. This event

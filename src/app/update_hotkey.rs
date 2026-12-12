@@ -45,17 +45,17 @@ impl App {
         physical: iced::keyboard::key::Physical,
         modifiers: iced::keyboard::Modifiers,
     ) -> Task<Message> {
-        if hotkey::is_cancel_key(physical) {
+        if key_input::is_cancel_key(physical) {
             self.recorder.stop();
             self.set_status("hotkey unchanged");
             return Task::none();
         }
         self.recorder.set_modifiers(modifiers);
-        if let Some(captured) = hotkey::from_iced(physical, modifiers) {
+        if let Some(captured) = key_input::from_iced(physical, modifiers) {
             self.recorder.set_combo(captured);
             self.set_status(format!("preview: {} — click Confirm", hotkey::describe_captured(captured)));
         } else {
-            let mods_str = hotkey::describe_modifiers(modifiers);
+            let mods_str = key_input::describe_modifiers(modifiers);
             if mods_str.is_empty() {
                 self.set_status("press combo, then Confirm");
             } else {

@@ -8,7 +8,6 @@ mod domain;
 mod hotkey;
 mod icon;
 mod monitor;
-mod monitor_preview;
 mod settings;
 mod single_instance;
 mod target;

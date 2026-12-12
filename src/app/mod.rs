@@ -23,7 +23,9 @@ mod custom_rect;
 mod draw;
 mod draw_session;
 mod hotkey_recorder;
+mod key_input;
 mod logic;
+mod monitor_preview;
 mod panels;
 mod settings_view;
 mod style;
@@ -244,4 +246,9 @@ impl App {
         }
         Subscription::batch(subs)
     }
+}
+
+fn window_icon(state: IconState) -> Option<window::Icon> {
+    const SIZE: u32 = 64;
+    window::icon::from_rgba(icon::icon_rgba(SIZE, state), SIZE, SIZE).ok()
 }

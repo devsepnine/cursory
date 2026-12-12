@@ -3,6 +3,7 @@
 use iced::widget::{Space, button, checkbox, column, radio, row, text, text_input};
 use iced::{Element, Length};
 
+use super::key_input;
 use super::style::*;
 use super::{App, CloseBehavior, Field, Message};
 use crate::hotkey;
@@ -95,7 +96,7 @@ impl App {
             if let Some(captured) = self.recorder.pending() {
                 return format!("Preview  {}", hotkey::describe_captured(captured));
             }
-            let mods_str = hotkey::describe_modifiers(self.recorder.pending_mods());
+            let mods_str = key_input::describe_modifiers(self.recorder.pending_mods());
             return if mods_str.is_empty() {
                 "Recording  press a combo...".to_string()
             } else {
